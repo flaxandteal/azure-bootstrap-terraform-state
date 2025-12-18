@@ -1,0 +1,38 @@
+# =============================================
+# Project-specific values
+# Update these to fit your project
+# =============================================
+
+# Set these initially for testing then change and rerun to lock for the final run
+public_network_access_enabled = true          # set to false on final run
+local_ip                      = "" # set to "" on final run
+purge_protection_enabled  = false                  # set this to false only for TESTING!!
+
+# Change per project
+project_name               = "Bootstrap"
+project_short_code         = "bootme"               # 3–5 letters and < 24 chars
+
+# required if creating a new subscription
+create_subscription = true
+existing_subscription_id       = "" # leave empty if you're letting Terraform create it
+subscription_name   = "sub-mgmt-bootme" 
+billing_account_name = ""
+billing_profile_name = ""
+invoice_section_name = ""
+
+management_group_id = "" # tenant id
+
+# Override these 
+location                  = "australiasoutheast"        # default location for all resources
+storage_account_tier      = "Standard"             # Standard / Premium
+storage_replication_type  = "LRS"                  # LRS, GRS, ZRS, etc.
+keyvault_sku              = "standard"             # standard / premium
+create_private_endpoints  = true                  
+
+# Tags – automatically applied to all resources
+default_tags = {
+  project      = "Bootstrap"
+  environment = "management"
+  managed-by  = "terraform-bootstrap"
+  created-by  = "repo-project-bootstrap"
+}
