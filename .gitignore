@@ -15,6 +15,8 @@ crash.*.log
 # Test hcl file for this repo
 bootstrap.hcl
 
+.infracost/
+
 # Exclude all .tfvars files, which are likely to contain sensitive data, such as
 # password, private keys, and other secrets. These should not be part of version 
 # control as they are data points which are potentially sensitive and subject 

@@ -1,3 +1,4 @@
+# This needs finished to allow creation of new mgmt subscription if required
 resource "random_string" "suffix" {
   length  = 8
   upper   = false
@@ -15,7 +16,7 @@ resource "random_string" "suffix" {
 data "azurerm_client_config" "current" {}
 
 locals {
-  # This local is now safe – it never references azurerm_subscription.mgmt when create_subscription = false
+  # never reference azurerm_subscription.mgmt when create_subscription = false
   target_subscription_id = var.create_subscription ? azurerm_subscription.mgmt[0].subscription_id : var.existing_subscription_id
   vnet_subnet_ids        = var.public_network_access_enabled ? [] : [azurerm_subnet.private_endpoints.id]
 }
@@ -49,6 +50,7 @@ resource "azurerm_role_assignment" "terraform_sp_owner_on_sub" {
 resource "azurerm_resource_group" "tfstate" {
   name     = "rg-tfstate-${var.project_short_code}"
   location = var.location
+  
   tags     = merge(var.default_tags, { project = var.project_name, purpose = "terraform-state" })
 }
 
@@ -121,7 +123,8 @@ resource "azurerm_key_vault" "tfstate" {
   resource_group_name         = azurerm_resource_group.tfstate.name
   tenant_id                   = data.azurerm_client_config.current.tenant_id
   sku_name                    = var.keyvault_sku
-  purge_protection_enabled    = var.purge_protection_enabled
+  purge_protection_enabled    = true               # MUST be true for CMK with Storage
+  soft_delete_retention_days  = 90
   enabled_for_disk_encryption = true
   enable_rbac_authorization   = true
   tags                        = merge(var.default_tags, { project = var.project_name, purpose = "terraform-state" })
@@ -131,6 +134,14 @@ resource "azurerm_role_assignment" "kv_secrets_officer" {
   scope                = azurerm_key_vault.tfstate.id
   role_definition_name = "Key Vault Secrets Officer"
   principal_id         = data.azurerm_client_config.current.object_id
+  depends_on           = [azurerm_storage_account.tfstate]
+}
+
+resource "azurerm_role_assignment" "storage_cmk_access" {
+  scope                = azurerm_key_vault.tfstate.id
+  role_definition_name = "Key Vault Crypto Service Encryption User"
+  principal_id         = azurerm_storage_account.tfstate.identity.0.principal_id
+  depends_on           = [azurerm_storage_account.tfstate]
 }
 
 # Storage Account
@@ -163,6 +174,10 @@ resource "azurerm_storage_account" "tfstate" {
     }
   }
 
+  identity {
+    type = "SystemAssigned"
+  }
+
   network_rules {
     default_action             = "Deny"
     ip_rules                   = var.local_ip
@@ -170,16 +185,6 @@ resource "azurerm_storage_account" "tfstate" {
     bypass                     = []
   }
 }
-
-#sji todo! forgot this!!
-# # Apply CMK to the storage account
-# resource "azurerm_storage_account_customer_managed_key" "tfstate" {
-#   count              = var.shared_subscription.enabled ? 1 : 0
-#   storage_account_id = azurerm_storage_account.tfstate[0].id
-#   key_vault_id       = azurerm_key_vault.tfstate[0].id
-#   key_name           = azurerm_key_vault_key.tfstate[0].name
-#   key_version        = azurerm_key_vault_key.tfstate[0].version   # auto-rotates if you recreate key
-# }
 
 # Give the running SP data-plane rights on the tfstate storage account
 resource "azurerm_role_assignment" "tfstate_blob_data_owner" {
@@ -197,7 +202,47 @@ resource "azurerm_storage_container" "tfstate" {
   container_access_type = "private"
 
   depends_on = [
+    azurerm_storage_account.tfstate,
     azurerm_role_assignment.tfstate_blob_data_owner,
     azurerm_private_endpoint.endpoint
   ]
+}
+
+resource "azurerm_key_vault_key" "tfstate" {
+  name         = "tfstate-cmk"
+  key_vault_id = azurerm_key_vault.tfstate.id
+  key_type     = "RSA"
+  key_size     = 2048
+
+  key_opts = [
+    "decrypt",
+    "encrypt",
+    "sign",
+    "unwrapKey",
+    "verify",
+    "wrapKey",
+  ]
+
+  depends_on = [
+    azurerm_role_assignment.kv_secrets_officer,
+    azurerm_role_assignment.kv_crypto_officer
+  ]
+}
+
+# Apply CMK to the storage account
+resource "azurerm_storage_account_customer_managed_key" "tfstate" {
+  storage_account_id = azurerm_storage_account.tfstate.id
+  key_vault_id       = azurerm_key_vault.tfstate.id
+  key_name           = azurerm_key_vault_key.tfstate.name
+  
+  depends_on = [
+    azurerm_role_assignment.storage_cmk_access
+  ]
+}
+
+resource "azurerm_role_assignment" "kv_crypto_officer" {
+  scope                = azurerm_key_vault.tfstate.id
+  role_definition_name = "Key Vault Crypto Officer"
+  principal_id         = data.azurerm_client_config.current.object_id
+  depends_on           = [azurerm_key_vault.tfstate]
 }

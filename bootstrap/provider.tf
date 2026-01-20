@@ -11,8 +11,6 @@ provider "azurerm" {
 provider "azurerm" {
   features {}
   storage_use_azuread = true
-
-  subscription_id = local.target_subscription_id
 }
 
 # azuread provider stays the same
